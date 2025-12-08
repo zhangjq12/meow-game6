@@ -1,25 +1,34 @@
 import Phaser from "phaser";
 import Scene1 from "./scene/scene1";
+import Scene2 from "./scene/scene2";
 
 export const gameConfig = {
   type: Phaser.AUTO,
   // parent: document.getElementsByClassName('gameCanvas')[0],
   parent: "gameCanvasDiv",
-  // width: 800,
-  // height: 600,
+  width: 800,
+  height: 600,
   // canvas: document.getElementById('gameCanvas1'),
   backgroundColor: "#282c34",
   scale: {
     mode: Phaser.Scale.FIT,
     // autoCenter: Phaser.Scale.CENTER_BOTH
   },
+  // physics: {
+  //   default: "arcade",
+  //   arcade: {
+  //     gravity: { y: 1 },
+  //   },
+  // },
   physics: {
-    default: "arcade",
-    // arcade: {
-    //   gravity: { y: 980 },
-    // },
+    default: 'matter',
+    matter: {
+      gravity: { y: 0.5 },
+      debug: false,
+      // enableSleeping: false,
+    }
   },
-  scene: [Scene1],
+  scene: [Scene2],
 };
 
 export const globalVariables = {

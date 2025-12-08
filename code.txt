@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>Phaser 3 弹弓小鸟 Demo</title>
+  <script src="https://cdn.jsdelivr.net/npm/phaser@3.80.0/dist/phaser.js"></script>
+  <style>
+    body {
+      margin: 0;
+      background: #222;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+    }
+    canvas {
+      border: 2px solid #444;
+    }
+  </style>
+</head>
+<body>
+<script>
+// -------- 多关卡 JSON 配置 --------
+const LEVELS = [
+  {
+    bullets: 5,
+    blocks: [
+      { x: 550, y: 520 },
+      { x: 640, y: 520 },
+      { x: 730, y: 520 },
+      { x: 595, y: 460 },
+      { x: 685, y: 460 },
+      { x: 640, y: 400 }
+    ],
+    pigs: [
+      { x: 595, y: 430 },
+      { x: 685, y: 430 },
+      { x: 640, y: 370 }
+    ]
+  },
+  {
+    bullets: 6,
+    blocks: [
+      { x: 520, y: 520 },
+      { x: 600, y: 520 },
+      { x: 680, y: 520 },
+      { x: 760, y: 520 },
+      { x: 560, y: 460 },
+      { x: 640, y: 460 },
+      { x: 720, y: 460 },
+      { x: 600, y: 400 },
+      { x: 680, y: 400 }
+    ],
+    pigs: [
+      { x: 560, y: 430 },
+      { x: 640, y: 430 },
+      { x: 720, y: 430 },
+      { x: 600, y: 370 },
+      { x: 680, y: 370 }
+    ]
+  }
+];
+
+class MainScene extends Phaser.Scene {
+  constructor() {
+    super('main');
+    this.currentLevelIndex = 0;
+  }
+
+  preload() {
+    // 简单显示一个“加载中”文字，确认 preload 有在跑
+    this.loadingText = this.add.text(300, 280, 'Loading...', {
+      fontFamily: 'Arial',
+      fontSize: 24,
+      color: '#ffffff'
+    });
+
+    // 1. 这里改成你的文件名：1.png / 2.png / 3.png
+    //    确保 1.png/2.png/3.png 就在 index.html 同目录
+    this.load.image('slingshot', './1.png'); // 弹弓
+    this.load.image('bullet', './2.png');    // 子弹
+    this.load.image('pig', './3.png');       // 小猪
+
+    // 2. 用 make.graphics 创建临时画布，不加到场景里
+    const g = this.make.graphics({ x: 0, y: 0, add: false });
+    g.fillStyle(0x8b5a2b, 1);
+    g.fillRect(0, 0, 80, 20);
+    g.generateTexture('block', 80, 20);
+
+    // 可选：监听加载错误（方便你调试）
+    this.load.on('loaderror', (file) => {
+      console.error('加载失败：', file.key, file.src);
+      this.loadingText.setText('Load error: ' + file.src);
+    });
+
+    this.load.on('complete', () => {
+      this.loadingText.destroy(); // 加载完删掉提示
+    });
+  }
+
+  create() {
+    // ---- 基础状态 ----
+    this.slingshotPoint = { x: 150, y: 450 }; // 橡皮筋连线点
+    this.isDragging = false;
+    this.hasFired = false;
+    this.bullet = null;
+    this.bulletStopTime = 0;
+    this.breakSpeedThreshold = 10; // 木板被打碎所需速度阈值
+    this.score = 0;
+    this.blocks = [];
+    this.pigs = [];
+    this.bulletsRemaining = 0;
+
+    // 物理世界
+    this.matter.world.setBounds(0, 0, 800, 600);
+    this.matter.world.update30Hz();
+
+    // 地面
+    const groundRect = this.add.rectangle(400, 580, 800, 40, 0x444444);
+    this.ground = this.matter.add.gameObject(groundRect, { isStatic: true });
+
+    // 弹弓图片（装饰）
+    this.slingshotImage = this.add.image(
+      this.slingshotPoint.x,
+      this.slingshotPoint.y + 70,
+      'slingshot'
+    );
+    this.slingshotImage.setOrigin(0.5, 1.0);
+
+    // 分数 / 子弹 / 关卡显示
+    this.scoreText = this.add.text(16, 16, 'Score: 0', {
+      fontFamily: 'Arial',
+      fontSize: 24,
+      color: '#ffffff'
+    });
+
+    this.ammoText = this.add.text(16, 48, 'Bullets: 0', {
+      fontFamily: 'Arial',
+      fontSize: 18,
+      color: '#ffdd88'
+    });
+
+    this.levelText = this.add.text(16, 76, 'Level: 1', {
+      fontFamily: 'Arial',
+      fontSize: 18,
+      color: '#88ddff'
+    });
+
+    this.add.text(16, 104, '鼠标拖拽子弹发射，子弹用完则本关结束', {
+      fontFamily: 'Arial',
+      fontSize: 14,
+      color: '#cccccc'
+    });
+
+    // 弹弓橡皮筋
+    this.slingGraphics = this.add.graphics();
+
+    // 木板碎裂粒子系统（基于 block 纹理）
+    this.blockParticles = this.add.particles('block');
+    this.blockEmitter = this.blockParticles.createEmitter({
+      speed: { min: -250, max: 250 },
+      angle: { min: 0, max: 360 },
+      scale: { start: 0.4, end: 0 },
+      lifespan: 600,
+      gravityY: 400,
+      quantity: 20,
+      on: false
+    });
+
+    // 鼠标交互
+    this.input.on('pointerdown', this.onPointerDown, this);
+    this.input.on('pointermove', this.onPointerMove, this);
+    this.input.on('pointerup', this.onPointerUp, this);
+
+    // 碰撞事件
+    this.matter.world.on('collisionstart', (event) => {
+      event.pairs.forEach((pair) => {
+        const bodyA = pair.bodyA;
+        const bodyB = pair.bodyB;
+        const goA = bodyA.gameObject;
+        const goB = bodyB.gameObject;
+        if (!goA || !goB) return;
+
+        const typeA = goA.getData('type');
+        const typeB = goB.getData('type');
+
+        // 子弹打小猪
+        if (typeA === 'bullet' && typeB === 'pig') {
+          this.hitPig(goB);
+        } else if (typeB === 'bullet' && typeA === 'pig') {
+          this.hitPig(goA);
+        }
+
+        // 子弹打木板
+        if (typeA === 'bullet' && typeB === 'block') {
+          this.maybeBreakBlock(goB, goA);
+        } else if (typeB === 'bullet' && typeA === 'block') {
+          this.maybeBreakBlock(goA, goB);
+        }
+      });
+    });
+
+    // 载入第一个关卡
+    this.loadLevel(this.currentLevelIndex);
+  }
+
+  loadLevel(index) {
+    if (this.bullet) {
+      this.bullet.destroy();
+      this.bullet = null;
+    }
+    this.blocks.forEach((b) => b.destroy());
+    this.pigs.forEach((p) => p.destroy());
+    this.blocks = [];
+    this.pigs = [];
+    this.isDragging = false;
+    this.hasFired = false;
+    this.bulletStopTime = 0;
+
+    const cfg = LEVELS[index];
+    this.bulletsRemaining = cfg.bullets;
+
+    cfg.blocks.forEach((info) => {
+      const block = this.matter.add.image(info.x, info.y, 'block');
+      block.setRectangle(80, 20);
+      block.setBounce(0.1);
+      block.setFriction(0.8);
+      block.setData('type', 'block');
+      this.blocks.push(block);
+    });
+
+    cfg.pigs.forEach((info) => {
+      const pig = this.matter.add.image(info.x, info.y, 'pig');
+      const r = Math.max(pig.width, pig.height) / 2;
+      pig.setCircle(r);
+      pig.setScale(0.5);
+      pig.setBounce(0.5);
+      pig.setFriction(0.5);
+      pig.setData('type', 'pig');
+      this.pigs.push(pig);
+    });
+
+    this.updateAmmoText();
+    this.levelText.setText('Level: ' + (index + 1));
+
+    this.spawnBullet();
+  }
+
+  spawnBullet() {
+    if (this.bulletsRemaining <= 0) return;
+    if (this.bullet) this.bullet.destroy();
+
+    this.bulletStopTime = 0;
+    this.isDragging = false;
+    this.hasFired = false;
+
+    this.bullet = this.matter.add.image(
+      this.slingshotPoint.x,
+      this.slingshotPoint.y,
+      'bullet'
+    );
+    const r = Math.max(this.bullet.width, this.bullet.height) / 2;
+    this.bullet.setCircle(r);
+    this.bullet.setScale(0.4);
+    this.bullet.setOrigin(0.5);
+    this.bullet.setBounce(0.4);
+    this.bullet.setFrictionAir(0.01);
+    this.bullet.setData('type', 'bullet');
+    this.bullet.setStatic(true);
+  }
+
+  updateAmmoText() {
+    this.ammoText.setText('Bullets: ' + this.bulletsRemaining);
+  }
+
+  hitPig(pig) {
+    if (!pig.active) return;
+    pig.destroy();
+    this.score += 100;
+    this.scoreText.setText('Score: ' + this.score);
+
+    const alivePigs = this.pigs.filter((p) => p.active);
+    if (alivePigs.length === 0) {
+      this.time.delayedCall(800, () => {
+        this.nextLevel();
+      });
+    }
+  }
+
+  nextLevel() {
+    this.currentLevelIndex = (this.currentLevelIndex + 1) % LEVELS.length;
+    this.loadLevel(this.currentLevelIndex);
+  }
+
+  maybeBreakBlock(block, bullet) {
+    if (!block.active || !bullet.body) return;
+
+    const speed = bullet.body.speed || 0;
+
+    if (speed >= this.breakSpeedThreshold) {
+      const { x, y } = block;
+      block.destroy();
+      this.blockEmitter.explode(20, x, y);
+    } else {
+      const originalX = block.x;
+      const originalY = block.y;
+      this.tweens.add({
+        targets: block,
+        x: originalX + (Math.random() < 0.5 ? -6 : 6),
+        y: originalY - 3,
+        yoyo: true,
+        repeat: 3,
+        duration: 50
+      });
+    }
+  }
+
+  onPointerDown(pointer) {
+    if (!this.bullet || this.hasFired) return;
+
+    const dist = Phaser.Math.Distance.Between(
+      pointer.x,
+      pointer.y,
+      this.bullet.x,
+      this.bullet.y
+    );
+    if (dist <= 60) {
+      this.isDragging = true;
+    }
+  }
+
+  onPointerMove(pointer) {
+    if (!this.isDragging || !this.bullet) return;
+
+    const maxDistance = 140;
+    const angle = Phaser.Math.Angle.Between(
+      this.slingshotPoint.x,
+      this.slingshotPoint.y,
+      pointer.x,
+      pointer.y
+    );
+    let distance = Phaser.Math.Distance.Between(
+      this.slingshotPoint.x,
+      this.slingshotPoint.y,
+      pointer.x,
+      pointer.y
+    );
+    distance = Math.min(distance, maxDistance);
+
+    const x = this.slingshotPoint.x + Math.cos(angle) * distance;
+    const y = this.slingshotPoint.y + Math.sin(angle) * distance;
+
+    this.bullet.setStatic(true);
+    this.bullet.setPosition(x, y);
+  }
+
+  onPointerUp(pointer) {
+    if (!this.isDragging || !this.bullet) return;
+    this.isDragging = false;
+
+    const dx = this.slingshotPoint.x - this.bullet.x;
+    const dy = this.slingshotPoint.y - this.bullet.y;
+    const forceFactor = 0.15;
+
+    this.bullet.setStatic(false);
+    this.bullet.setVelocity(dx * forceFactor, dy * forceFactor);
+    this.hasFired = true;
+
+    this.bulletsRemaining = Math.max(0, this.bulletsRemaining - 1);
+    this.updateAmmoText();
+  }
+
+  finishCurrentBullet() {
+    if (!this.bullet) return;
+    this.bullet.destroy();
+    this.bullet = null;
+    this.hasFired = false;
+    this.bulletStopTime = 0;
+
+    if (this.bulletsRemaining > 0) {
+      this.spawnBullet();
+    } else {
+      // 子弹用光，暂时不做处理，你可以在这里加提示或重开本关
+    }
+  }
+
+  update(time, delta) {
+    this.slingGraphics.clear();
+    if (this.bullet && (!this.hasFired || this.isDragging)) {
+      this.slingGraphics.lineStyle(4, 0x996633, 1);
+      this.slingGraphics.beginPath();
+      this.slingGraphics.moveTo(this.slingshotPoint.x, this.slingshotPoint.y);
+      this.slingGraphics.lineTo(this.bullet.x, this.bullet.y);
+      this.slingGraphics.strokePath();
+    }
+
+    if (this.bullet && this.hasFired && this.bullet.body) {
+      const speed = this.bullet.body.speed || 0;
+
+      if (
+        this.bullet.y > 650 ||
+        this.bullet.x < -80 ||
+        this.bullet.x > 880
+      ) {
+        this.finishCurrentBullet();
+        return;
+      }
+
+      if (speed < 0.3) {
+        this.bulletStopTime += delta;
+      } else {
+        this.bulletStopTime = 0;
+      }
+
+      if (this.bulletStopTime > 800) {
+        this.finishCurrentBullet();
+      }
+    }
+  }
+}
+
+// ---- 游戏启动 ----
+const config = {
+  type: Phaser.AUTO,
+  width: 800,
+  height: 600,
+  backgroundColor: '#87ceeb',
+  physics: {
+    default: 'matter',
+    matter: {
+      gravity: { y: 1 },
+      debug: false
+    }
+  },
+  scene: [MainScene]
+};
+
+new Phaser.Game(config);
+</script>
+</body>
+</html>

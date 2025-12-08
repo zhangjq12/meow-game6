@@ -24,10 +24,10 @@ export const ImageShow = () => {
             onVisibleChange: (vis) => setVisible(vis),
           }}
         >
-          <Image src="assets/letter2025v.jpg" />
-          <Image src="assets/danren2024.jpg" />
-          <Image src="assets/piaoliang2024.png" />
-          <Image src="assets/hezhao2024.jpg" />
+          <Image src="assets/letter2025_v2.png" />
+          <Image src="assets/danren2025.png" />
+          {/* <Image src="assets/piaoliang2024.png" /> */}
+          <Image src="assets/hezhao2025.png" />
         </Image.PreviewGroup>
       </div>
     </div>
