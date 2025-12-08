@@ -247,7 +247,7 @@ export default class MainScene extends Phaser.Scene {
   nextLevel() {
     // this.currentLevelIndex = (this.currentLevelIndex + 1) % LEVELS.length;
     this.currentLevelIndex += 1;
-    console.log(this.currentLevelIndex, LEVELS.length)
+    console.log(this.currentLevelIndex, LEVELS.length);
     if (this.currentLevelIndex === LEVELS.length) {
       eventEmitter.emit("victory");
       this.currentLevelIndex = 0;
@@ -298,8 +298,11 @@ export default class MainScene extends Phaser.Scene {
     if (this.currentBulletIndex < this.bulletsTotal) {
       this.useNextBulletFromPool();
     } else {
-      eventEmitter.emit("fail");
-      this.currentLevelIndex = 0;
+      const alive = this.pigs.filter((p) => p.active);
+      if (alive.length !== 0) {
+        eventEmitter.emit("fail");
+        this.currentLevelIndex = 0;
+      }
       // 子弹用尽，啥也不做，你可以在这里加提示
     }
   }
